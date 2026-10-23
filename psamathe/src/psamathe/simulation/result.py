@@ -29,15 +29,11 @@ class SimulationResult:
         if self.time.ndim != 1:
             raise ValueError("time must have shape (steps,)")
 
-        if self.position.ndim != 3:
-            raise ValueError(
-                "position must have shape (steps, N, 2)"
-            )
+        if self.position.ndim != 3 or self.position.shape[2] not in (2, 3):
+            raise ValueError("position must have shape (steps, N, 2) or (steps, N, 3)")
 
-        if self.velocity.ndim != 3:
-            raise ValueError(
-                "velocity must have shape (steps, N, 2)"
-            )
+        if self.velocity.ndim != 3 or self.velocity.shape[2] not in (2, 3):
+            raise ValueError("velocity must have shape (steps, N, 2) or (steps, N, 3)")
 
         if self.position.shape != self.velocity.shape:
             raise ValueError(
@@ -54,10 +50,8 @@ class SimulationResult:
                 "mass and state history must contain the same number of bodies"
             )
 
-        if self.position.shape[2] != 2:
-            raise ValueError(
-                "position must have shape (steps, N, 2)"
-            )
+        if self.position.shape[2] not in (2, 3):
+            raise ValueError("position must have 2 or 3 spatial dimensions")
 
     @property
     def n_steps(self) -> int:

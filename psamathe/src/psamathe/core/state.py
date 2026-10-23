@@ -17,8 +17,10 @@ class SimulationState:
 
     Shapes:
         mass:     (N,)
-        position: (N, 2)
-        velocity: (N, 2)
+        position: (N, D)
+        velocity: (N, D)
+
+    where D is either 2 or 3.
 
     where N is the number of bodies.
     """
@@ -39,13 +41,13 @@ class SimulationState:
         if self.mass.ndim != 1:
             raise ValueError("mass must have shape (N,)")
 
-        # Position must contain 2D coordinates.
-        if self.position.ndim != 2 or self.position.shape[1] != 2:
-            raise ValueError("position must have shape (N, 2)")
+        # Position must contain either 2D or 3D coordinates.
+        if self.position.ndim != 2 or self.position.shape[1] not in (2, 3):
+            raise ValueError("position must have shape (N, 2) or (N, 3)")
 
-        # Velocity must contain 2D velocity vectors.
-        if self.velocity.ndim != 2 or self.velocity.shape[1] != 2:
-            raise ValueError("velocity must have shape (N, 2)")
+        # Velocity must have the same dimension as position.
+        if self.velocity.ndim != 2 or self.velocity.shape[1] != self.position.shape[1]:
+            raise ValueError("velocity must match the position dimension")
 
         # All arrays must describe the same number of bodies.
         n_bodies = len(self.mass)
