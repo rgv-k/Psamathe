@@ -1,7 +1,8 @@
+import math
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from psamathe.gui.state import ExperimentConfiguration
+from psamathe.core.config import ExperimentConfiguration
 
 
 class ConfigPage(ttk.Frame):
@@ -17,6 +18,7 @@ class ConfigPage(ttk.Frame):
         self.duration_var = tk.StringVar(value="1000")
         self.integrator_var = tk.StringVar(value="Velocity Verlet")
         self.dt_var = tk.StringVar(value="1.0")
+        self.adaptive_var = tk.BooleanVar(value=False)
 
         self.body_entries = []
 
@@ -121,6 +123,12 @@ class ConfigPage(ttk.Frame):
         ttk.Entry(numerical, textvariable=self.dt_var, width=14).grid(
             row=1, column=3, sticky="w", padx=10, pady=8
         )
+
+        ttk.Checkbutton(
+            numerical,
+            text="Adaptive timestep governance (experimental N01 policy)",
+            variable=self.adaptive_var,
+        ).grid(row=3, column=0, columnspan=4, sticky="w", padx=10, pady=8)
 
         ttk.Label(numerical, text="Precision: float64").grid(
             row=2, column=0, columnspan=2, sticky="w", padx=10, pady=8
@@ -255,13 +263,10 @@ class ConfigPage(ttk.Frame):
         duration = float(self.duration_var.get())
         dt = float(self.dt_var.get())
 
-        if duration <= 0:
-            raise ValueError("Duration must be greater than zero.")
-        if dt <= 0:
-            raise ValueError("Timestep must be greater than zero.")
-
-        if duration % dt != 0:
-            raise ValueError("Duration must be an exact multiple of timestep.")
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("Duration must be a positive finite number.")
+        if not math.isfinite(dt) or dt <= 0:
+            raise ValueError("Timestep must be a positive finite number.")
 
         bodies = []
 
@@ -301,9 +306,9 @@ class ConfigPage(ttk.Frame):
             return
 
         self.app.session.configuration = configuration
+        self.app.session.adaptive_enabled = bool(self.adaptive_var.get())
         self.status_var.set("EXPERIMENT STARTING")
 
-        # SimulationEngine integration comes in the next GUI milestone.
         self.app.show_page("LivePage")
 
     def on_show(self):
@@ -333,6 +338,7 @@ class ConfigPage(ttk.Frame):
         self.duration_var.set("1000")
         self.integrator_var.set("Velocity Verlet")
         self.dt_var.set("1.0")
+        self.adaptive_var.set(False)
 
         self._rebuild_body_table()
 
@@ -342,8 +348,9 @@ class ConfigPage(ttk.Frame):
         self.name_var.set("Earth-Sun 365-Day Baseline")
         self.n_bodies_var.set(2)
         self.duration_var.set("31536000")
-        self.integrator_var.set("Velocity Verlet")
+        self.integrator_var.set("RK4")
         self.dt_var.set("43200")
+        self.adaptive_var.set(True)
 
         self._rebuild_body_table()
 
@@ -404,6 +411,7 @@ class ConfigPage(ttk.Frame):
         self.duration_var.set("2450000")
         self.integrator_var.set("Velocity Verlet")
         self.dt_var.set("1000")
+        self.adaptive_var.set(False)
 
         self._rebuild_body_table()
 

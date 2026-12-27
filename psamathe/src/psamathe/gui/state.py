@@ -1,22 +1,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+from psamathe.core.config import ExperimentConfiguration
 
-@dataclass
-class ExperimentConfiguration:
-    """Configuration captured before an experiment starts."""
-
-    name: str
-    scenario: str
-    n_bodies: int
-    duration: float
-    integrator: str
-    dt: float
-    bodies: list[dict[str, float]]
-
-    @property
-    def precision(self) -> str:
-        return "float64"
 
 
 @dataclass
@@ -29,3 +15,5 @@ class ExperimentSession:
 
     configuration: ExperimentConfiguration | None = None
     result: Any = None
+    adaptive_enabled: bool = True
+    governance_summary: Any = None

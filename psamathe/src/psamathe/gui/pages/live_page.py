@@ -1,7 +1,15 @@
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import numpy as np
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+
+from psamathe.governance.policy import TimestepController, TimestepPolicyConfig
+from psamathe.governance.validator import TimestepActionValidator
+from psamathe.simulation.control import SimulationControl, TimestepConstraints
+from psamathe.telemetry import TelemetryCollector, TelemetryConfig, TelemetryLogger, TelemetrySampler
 
 from psamathe.derived.physical import pairwise_distances
 from psamathe.simulation.factory import create_simulation_engine
@@ -33,6 +41,20 @@ class LivePage(ttk.Frame):
         self.canvas_width = 700
         self.canvas_height = 600
         self.trail_lines = {}
+        self.adaptive_enabled = False
+        self.step_index = 0
+        self.latest_telemetry = None
+        self.previous_sampled_energy = None
+        self.governance_decisions = []
+        self.adaptive_changes = []
+        self.telemetry_collector = None
+        self.telemetry_sampler = None
+        self.control = None
+        self.policy_controller = None
+        self.validator = None
+        self.constraints = None
+        self.telemetry_logger = None
+        self.governance_logger = None
 
         self.canvas = tk.Canvas(
             self,
@@ -126,6 +148,28 @@ class LivePage(ttk.Frame):
             textvariable=self.status_var,
         ).pack(anchor="w", pady=(2, 15))
 
+        ttk.Separator(panel).pack(fill="x", pady=10)
+        ttk.Label(panel, text="ADAPTIVE GOVERNANCE", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        self.governance_mode_var = tk.StringVar(value="Disabled")
+        self.last_action_var = tk.StringVar(value="No decisions yet")
+        self.change_count_var = tk.StringVar(value="Timestep changes: 0")
+        self._add_telemetry_row(panel, "Mode", self.governance_mode_var)
+        self._add_telemetry_row(panel, "Last decision", self.last_action_var)
+        self._add_telemetry_row(panel, "Changes", self.change_count_var)
+        self.decision_table = ttk.Treeview(
+            panel,
+            columns=("step", "action", "dt"),
+            show="headings",
+            height=7,
+        )
+        self.decision_table.heading("step", text="Step")
+        self.decision_table.heading("action", text="Action")
+        self.decision_table.heading("dt", text="New dt (s)")
+        self.decision_table.column("step", width=48, anchor="center")
+        self.decision_table.column("action", width=78, anchor="center")
+        self.decision_table.column("dt", width=115, anchor="e")
+        self.decision_table.pack(fill="x", pady=(4, 8))
+
         self.pause_button = ttk.Button(
             panel,
             text="Pause",
@@ -182,11 +226,25 @@ class LivePage(ttk.Frame):
             self.controller.show_page("ConfigPage")
             return
 
+        if self.controller.session.adaptive_enabled and (
+            configuration.scenario != "Earth-Sun (perihelion)"
+            or configuration.integrator != "RK4"
+        ):
+            messagebox.showerror(
+                "Adaptive policy scope",
+                "The experimental adaptive policy is currently configured only for the Earth-Sun (perihelion) scenario with RK4. Select that configuration or disable adaptive timestep governance.",
+            )
+            self.controller.show_page("ConfigPage")
+            return
+
         self._start_experiment(configuration)
 
     def _start_experiment(self, configuration):
         """Create the engine and begin incremental execution."""
-        self.after_id = None
+        if self.after_id is not None:
+            self.after_cancel(self.after_id)
+            self.after_id = None
+
         self.trail_lines = {}
 
         if hasattr(self, "display_scale"):
@@ -194,6 +252,49 @@ class LivePage(ttk.Frame):
 
             
         self.engine = create_simulation_engine(configuration)
+        self.adaptive_enabled = bool(self.controller.session.adaptive_enabled)
+        self.step_index = 0
+        self.latest_telemetry = None
+        self.previous_sampled_energy = None
+        self.governance_decisions = []
+        self.adaptive_changes = []
+        for item in self.decision_table.get_children():
+            self.decision_table.delete(item)
+        self.governance_mode_var.set("Experimental adaptive" if self.adaptive_enabled else "Fixed timestep")
+        self.last_action_var.set("No decisions yet")
+        self.change_count_var.set("Timestep changes: 0")
+        if self.adaptive_enabled:
+            initial_dt = self.engine.dt
+            self.constraints = TimestepConstraints(
+                dt_min=initial_dt / 16.0,
+                dt_max=initial_dt * 16.0,
+                max_change_factor=2.0,
+            )
+            self.control = SimulationControl(self.engine, self.constraints)
+            self.policy_controller = TimestepController(TimestepPolicyConfig(
+                energy_error_increase_threshold=1e-10,
+                energy_error_decrease_threshold=1e-8,
+                adjustment_factor=2.0,
+                cumulative_error_guard_threshold=1e-7,
+                recovery_error_threshold=5e-8,
+                recovery_observations=3,
+                guard_worsening_observations=3,
+            ))
+            self.validator = TimestepActionValidator()
+            self.telemetry_config = TelemetryConfig(sampling_interval_steps=2, safety_check_interval_steps=1)
+            self.telemetry_sampler = TelemetrySampler(self.telemetry_config)
+            self.telemetry_collector = TelemetryCollector(self.engine, scenario_id=configuration.scenario)
+            output_dir = Path("results") / "telemetry"
+            output_dir.mkdir(parents=True, exist_ok=True)
+            run_stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            self.telemetry_logger = TelemetryLogger(output_dir / f"gui_runtime_{run_stamp}.jsonl")
+            self.governance_logger = TelemetryLogger(output_dir / f"gui_governance_{run_stamp}.jsonl")
+        else:
+            self.control = None
+            self.policy_controller = None
+            self.validator = None
+            self.telemetry_collector = None
+            self.telemetry_sampler = None
 
         self.recorder = SimulationRecorder(
             self.engine.state
@@ -252,16 +353,39 @@ class LivePage(ttk.Frame):
 
         configuration = self.controller.session.configuration
 
-        if self.engine.state.time >= configuration.duration:
+        remaining = configuration.duration - self.engine.state.time
+        tolerance = max(1.0, abs(configuration.duration)) * 1e-12
+        if remaining <= tolerance:
             self._finish_simulation()
             return
 
-        self.engine.step()
+        step_size = min(self.engine.dt, remaining)
+
+        try:
+            self.engine.step(dt=step_size)
+        except (FloatingPointError, ValueError, OverflowError) as error:
+            self.running = False
+            self.finished = True
+            self.status_var.set("Failed")
+            self.pause_button.configure(text="Pause")
+            messagebox.showerror("Simulation failed", str(error))
+            return
 
         self.recorder.record(
             self.engine.state
         )
+        self.step_index += 1
+        if self.adaptive_enabled:
+            try:
+                self._process_adaptive_governance()
+            except (FloatingPointError, ValueError, OverflowError) as error:
+                self.running = False
+                self.finished = True
+                self.status_var.set("Governance failed")
+                messagebox.showerror("Adaptive governance failed", str(error))
+                return
 
+        self.dt_var.set(f"{self.engine.dt:.6g} s")
         self._draw_state()
 
         self.time_var.set(
@@ -273,6 +397,65 @@ class LivePage(ttk.Frame):
             return
 
         self._schedule_update()
+
+    def _process_adaptive_governance(self):
+        if self.telemetry_sampler.should_check_safety(self.step_index):
+            safety = self.telemetry_collector.check_safety()
+            if not safety["safe"]:
+                raise FloatingPointError(f"Unsafe state at step {self.step_index}: {safety}")
+
+        if self.telemetry_sampler.should_sample(self.step_index):
+            telemetry = self.telemetry_collector.collect(self.step_index)
+            current_energy = telemetry["physical"]["total_energy"]
+            telemetry["physical"]["scaled_energy_increment"] = (
+                None if self.previous_sampled_energy is None
+                else abs(current_energy - self.previous_sampled_energy) / self.telemetry_collector.initial_energy_scale
+            )
+            self.previous_sampled_energy = current_energy
+            self.latest_telemetry = telemetry
+            self.telemetry_logger.log(telemetry)
+
+        if self.step_index % 5 != 0:
+            return
+        if self.latest_telemetry is None:
+            self.latest_telemetry = self.telemetry_collector.collect(self.step_index)
+
+        proposal = self.policy_controller.propose(
+            self.latest_telemetry,
+            self.control.get_parameters()["dt"],
+            self.constraints,
+        )
+        validation = self.validator.validate(proposal, self.constraints)
+        previous_dt = self.control.get_parameters()["dt"]
+        if validation.accepted and validation.validated_dt is not None:
+            self.control.apply_validated_update("dt", validation.validated_dt)
+        resulting_dt = self.control.get_parameters()["dt"]
+        changed = not np.isclose(previous_dt, resulting_dt)
+        record = {
+            "context": {
+                "scenario_id": self.controller.session.configuration.scenario,
+                "governance_step": self.step_index,
+                "observed_telemetry_step": proposal.observed_step,
+                "telemetry_age_steps": self.step_index - proposal.observed_step,
+            },
+            "proposal": asdict(proposal),
+            "validation": asdict(validation),
+            "applied": bool(changed and validation.accepted),
+            "previous_dt": float(previous_dt),
+            "resulting_dt": float(resulting_dt),
+        }
+        self.governance_decisions.append(record)
+        self.governance_logger.log(record)
+        self.last_action_var.set(f"{proposal.action.upper()} — {proposal.reason}")
+        if changed and validation.accepted:
+            self.adaptive_changes.append(record)
+            self.decision_table.insert(
+                "",
+                "end",
+                values=(self.step_index, proposal.action, f"{resulting_dt:.6g}"),
+            )
+            self.decision_table.yview_moveto(1.0)
+        self.change_count_var.set(f"Timestep changes: {len(self.adaptive_changes)}")
 
     def _draw_state(self):
         """Render the current simulation state."""
@@ -513,9 +696,15 @@ class LivePage(ttk.Frame):
             text="Pause"
         )
 
-        self.controller.session.result = (
-            self.recorder.result()
-        )
+        self.controller.session.result = self.recorder.result()
+        self.controller.session.governance_summary = {
+            "enabled": self.adaptive_enabled,
+            "decisions": list(self.governance_decisions),
+            "changes": list(self.adaptive_changes),
+            "initial_dt": float(self.controller.session.configuration.dt),
+            "final_dt": float(self.engine.dt),
+            "integration_steps": self.step_index,
+        }
 
         self.controller.show_page(
             "ResultsPage"

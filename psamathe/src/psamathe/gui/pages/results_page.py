@@ -132,6 +132,7 @@ class ResultsPage(ttk.Frame):
 
         configuration = self.app.session.configuration
         result = self.app.session.result
+        governance = self.app.session.governance_summary
 
         if configuration is None or result is None:
             self.summary_label.configure(
@@ -147,7 +148,7 @@ class ResultsPage(ttk.Frame):
             return
 
         try:
-            self._update_summary(configuration, result)
+            self._update_summary(configuration, result, governance)
             self._update_plots(result)
 
             self.status_var.set(
@@ -159,7 +160,7 @@ class ResultsPage(ttk.Frame):
                 f"Unable to display results: {error}"
             )
 
-    def _update_summary(self, configuration, result):
+    def _update_summary(self, configuration, result, governance=None):
         """Summarize the experiment and its numerical validation."""
 
         time = np.asarray(result.time, dtype=float)
@@ -229,6 +230,29 @@ class ResultsPage(ttk.Frame):
             f"Minimum pairwise separation: "
             f"{minimum_separation:.6e} m"
         )
+
+        if governance and governance.get("enabled"):
+            decisions = governance.get("decisions", [])
+            changes = governance.get("changes", [])
+            counts = {action: sum(1 for item in decisions if item["proposal"]["action"] == action) for action in ("increase", "decrease", "maintain")}
+            summary_text += (
+                "\n\nAdaptive Timestep Governance (experimental)\n"
+                f"Governance decisions: {len(decisions)}\n"
+                f"Increases: {counts['increase']} | Decreases: {counts['decrease']} | Maintains: {counts['maintain']}\n"
+                f"Actual timestep changes: {len(changes)}\n"
+                f"Initial timestep: {governance['initial_dt']:.6e} s\n"
+                f"Final timestep: {governance['final_dt']:.6e} s\n"
+                f"Validator rejections: {sum(1 for item in decisions if not item['validation']['accepted'])}"
+            )
+            for item in changes:
+                proposal = item["proposal"]
+                summary_text += (
+                    f"\n  Step {item['context']['governance_step']}: "
+                    f"{proposal['action']} {item['previous_dt']:.6e} -> {item['resulting_dt']:.6e} s"
+                    f" ({proposal['reason']})"
+                )
+        elif governance is not None:
+            summary_text += "\n\nAdaptive Timestep Governance: Disabled (fixed timestep run)"
 
         if result.n_bodies == 2:
             orbital = compute_orbital_diagnostics(result)

@@ -8,7 +8,7 @@ from psamathe.core.state import SimulationState
 G = 6.67430e-11
 
 
-def compute_accelerations(state: SimulationState) -> np.ndarray:
+def compute_accelerations(state: SimulationState, gravitational_constant = G) -> np.ndarray:
     """
     Compute the gravitational acceleration of every body.
 
@@ -64,7 +64,7 @@ def compute_accelerations(state: SimulationState) -> np.ndarray:
     # masses[np.newaxis, :, np.newaxis] gives shape (1, N, 1)
     # and broadcasts over the receiving body i.
     acceleration_contributions = (
-        G
+        gravitational_constant
         * masses[np.newaxis, :, np.newaxis]
         * displacement
         / distance_cubed[:, :, np.newaxis]

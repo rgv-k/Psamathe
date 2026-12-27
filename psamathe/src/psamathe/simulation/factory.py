@@ -1,5 +1,6 @@
+
 from psamathe.core.state import SimulationState
-from psamathe.gui.state import ExperimentConfiguration
+from psamathe.core.config import ExperimentConfiguration, SimulationConfig
 from psamathe.integrators import (
     EulerIntegrator,
     VelocityVerletIntegrator,
@@ -12,13 +13,6 @@ from psamathe.simulation.engine import SimulationEngine
 def create_simulation_engine(
     configuration: ExperimentConfiguration,
 ) -> SimulationEngine:
-    """
-    Build a SimulationEngine from a GUI experiment configuration.
-
-    The GUI configuration is translated into the core simulation
-    objects here so that the GUI itself does not contain physics logic.
-    """
-
     masses = []
     positions = []
     velocities = []
@@ -56,9 +50,13 @@ def create_simulation_engine(
             f"Unsupported integrator: {configuration.integrator}"
         )
 
+    simulation_config = SimulationConfig(
+        dt=configuration.dt,
+    )
+
     return SimulationEngine(
         state=state,
         integrator=integrator,
         acceleration_function=compute_accelerations,
-        dt=configuration.dt,
+        config=simulation_config,
     )

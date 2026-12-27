@@ -6,7 +6,6 @@ import numpy as np
 @dataclass(frozen=True)
 class SimulationConfig:
     dt: float
-    duration: float
 
     def __post_init__(self):
         if not np.isfinite(self.dt) or self.dt <= 0:
@@ -14,16 +13,17 @@ class SimulationConfig:
                 "dt must be a positive finite number"
             )
 
-        if not np.isfinite(self.duration) or self.duration <= 0:
-            raise ValueError(
-                "duration must be a positive finite number"
-            )
+
+@dataclass
+class ExperimentConfiguration:
+    name: str
+    scenario: str
+    n_bodies: int
+    duration: float
+    integrator: str
+    dt: float
+    bodies: list[dict[str, float]]
 
     @property
-    def n_steps(self) -> int:
-        if self.duration % self.dt != 0:
-            raise ValueError(
-                "duration must be an exact multiple of dt"
-            )
-
-        return int(self.duration / self.dt)
+    def precision(self) -> str:
+        return "float64"
